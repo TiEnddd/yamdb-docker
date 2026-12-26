@@ -1,151 +1,92 @@
-# Проект YaMDb
+# YaMDb with Docker Compose
 
-## Описание
+YaMDb is a team project from the Yandex Practicum course. It stores information about books, films and music, along with reviews and ratings. It does not host the works themselves.
 
-Проект создан в рамках учебного курса Яндекс.Практикум.
+Each title can have one category and multiple genres. Administrators manage both lists. Signed-in users can write one review per title, score it from 1 to 10 and comment on reviews. The title rating is the average of its review scores.
 
-- Версия проекта, с разворачивание через Docker-compose контейнеры: https://github.com/EugeniGrivtsov/api_yamdb_docker
-- Версия проекта, с Docker-compose и настройкой Github Actions Workflow с установкой не сервере Ubuntu : https://github.com/EugeniGrivtsov/api_yamdb_CI
+## How the services connect
 
-Проект YaMDb собирает отзывы пользователей на произведения. Сами произведения
-в YaMDb не хранятся, здесь нельзя посмотреть фильм или послушать музыку.
-Произведения делятся на категории, такие как «Книги», «Фильмы», «Музыка».
-Произведению может быть присвоен жанр из списка предустановленных
-(например, «Сказка», «Рок» или «Артхаус»).
-Список категорий и жанров может быть расширен администратором.
+[Docker Compose](infra/docker-compose.yaml) builds the web service from the [Dockerfile](api_yamdb/Dockerfile). [Nginx](infra/nginx/default.conf) listens on port 80, serves static files and media from shared volumes and forwards API requests to Gunicorn at `web:8000`. Django connects to PostgreSQL at `db:5432`. A named volume stores the database.
 
-Аутентифицированные пользователи могут оставлять к произведениям текстовые
-отзывы и выставлять произведениям оценку в диапазоне от одного до десяти
-(целое число); из пользовательских оценок формируется усреднённая оценка
-произведения — рейтинг (целое число). На одно произведение пользователь
-может оставить только один отзыв.
+This version uses Python 3.7, Django 3.2, Django REST Framework 3.12.4, Simple JWT, PostgreSQL 13 and Nginx 1.21.3. Use an isolated development machine. The dependencies are old, Django accepts any host and Compose publishes port 80 on all interfaces.
 
-Аутентифицированные пользователи также могут оставлять комментарии к отзывам.
+## Run locally
 
-### Технологии
+Install Docker with Compose and make sure port 80 is free.
 
-- Python 3.7
-- Django 3.2
-- Django Rest Framework 3.12.4
-- Simple JWT
-- SQLite3
+~~~bash
+git clone https://github.com/TiEnddd/yamdb-docker.git
+cd yamdb-docker/infra
+~~~
 
-### Управление пользователями через API
+Create a private `.env` file in `infra/`. Replace both placeholders with different, randomly generated values before starting the services. Keep this file out of Git and outside the web build context.
 
-- Регистрация пользователя администратором проекта;
-- Самостоятельная регистрация пользователей;
-- Передача подтверждающего кода пользователю по электронной почте;
-- Присваивание JWT токена пользователю для аутентификации;
-- Изменение информации о пользователе;
-- Назначение ролей пользователей для управления ресурсами проекта;
+~~~dotenv
+DB_NAME=postgres
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=REPLACE_WITH_RANDOM_PASSWORD
+DB_HOST=db
+DB_PORT=5432
+SECRET_KEY=REPLACE_WITH_RANDOM_DJANGO_KEY
+~~~
 
-### Ресурсы проекта
+~~~bash
+docker compose up -d db
+docker compose exec db pg_isready -U postgres
+~~~
 
-- Ресурс `auth`: аутентификация.
-- Ресурс `users`: пользователи.
-- Ресурс `titles`: произведения, к которым пишут отзывы (определённый фильм, книга или песенка).
-- Ресурс `categories`: категории (типы) произведений («Фильмы», «Книги», «Музыка»). Одно произведение может быть привязано только к одной категории.
-- Ресурс `genres`: жанры произведений. Одно произведение может быть привязано к нескольким жанрам.
-- Ресурс `reviews`: отзывы на произведения. Отзыв привязан к определённому произведению.
-- Ресурс `comments`: комментарии к отзывам. Комментарий привязан к определённому отзыву.
+Once PostgreSQL reports that it is accepting connections, start the application.
 
-## Документация
-Подробное описание ресурсов доступно в документации после запуска проекта по адресу `http://127.0.0.1:8000/redoc/`.
+~~~bash
+docker compose up -d --build web nginx
+docker compose exec web python manage.py migrate --run-syncdb
+docker compose exec web python manage.py collectstatic --noinput
+curl -i http://127.0.0.1/api/v1/titles/
+~~~
 
-В документации указаны эндпоинты (адреса, по которым можно сделать запрос), разрешённые типы запросов, права доступа и дополнительные параметры (паджинация, поиск, фильтрация итд.), когда это необходимо.
+Open [ReDoc](http://127.0.0.1/redoc/) for request methods, permissions, pagination, search and filters. For a 502 response, check `docker compose ps` and inspect `docker compose logs --tail=50 web nginx` locally. Use `docker compose stop` to stop the services.
 
-### Примеры запросов
+### Optional sample data
 
-- Регистрация пользователя:
-```
-POST /api/v1/auth/signup/
-```
-- Получение данных своей учетной записи:
-```
-GET /api/v1/users/me/
-```
-- Добавление новой категории:
-```
-POST /api/v1/categories/
-```
-- Удаление жанра:
-```
-DELETE /api/v1/genres/{slug}
-```
-- Частичное обновление информации о произведении:
-```
-PATCH /api/v1/titles/{titles_id}
-```
-- Получение списка всех отзывов:
-```
-GET /api/v1/titles/{title_id}/reviews/
-```
-- Добавление комментария к отзыву:
-```
-POST /api/v1/titles/{title_id}/reviews/{review_id}/comments/
-```
+The [CSV importer](api_yamdb/reviews/management/commands/load_data_from_csv.py) reads files from `/app/static/data/`. Check that the files listed in [settings](api_yamdb/api_yamdb/settings.py) are present in the mounted volume. Use a fresh database and local test data only.
 
-## Как запустить проект:
+~~~bash
+docker compose exec web python manage.py load_data_from_csv
+~~~
 
-1. Скопируйте репозиторий и перейдите в него в командной строке:
+### Run Django without Docker
 
-```
-git clone https://github.com/EugeniGrivtsov/api_yamdb
-```
+This checkout also requires PostgreSQL for a virtual environment. From the repository root, use Python 3.7 and export the variables above in your shell. Set `DB_HOST` to the reachable database host and use an existing database and user. Django's development server defaults to [port 8000](http://127.0.0.1:8000/redoc/).
 
-```
-cd api_yamdb
-```
-
-2. Создайте и активируйте виртуальное окружение:
-
-```
-python -m venv env
-```
-
-```
+~~~bash
+python3.7 -m venv env
 source env/bin/activate
-```
-
-3. Установите зависимости из файла requirements.txt:
-
-```
 python -m pip install --upgrade pip
-```
-
-```
-pip install -r requirements.txt
-```
-
-4. Выполните миграции:
-
-```
+cd api_yamdb
+python -m pip install -r requirements.txt
 python manage.py migrate --run-syncdb
-```
-5. Загрузите тестовые данные:
-
-```
-python manage.py load_data_from_csv
-```
-6. Запуститe проект:
-
-```
 python manage.py runserver
-```
+~~~
 
-## Авторы
-**Гривцов Евгений** - [https://github.com/EugeniGrivtsov](https://github.com/EugeniGrivtsov)
+## API examples
 
-*Задачи проекта*: Система регистрации и аутентификации; права доступа; работа с токеном; система подтверждения через e-mail.
+Administrators can create accounts and assign roles. Users can also sign up, exchange an email confirmation code for a JWT and edit their profile. The configured email backend writes messages to `sent_emails/` inside the application directory. Use `Authorization: Bearer <access_token>` for protected requests.
 
-----
-**Пак Владислав** - [https://github.com/PakVla](https://github.com/PakVla)
+| Method | [Path](api_yamdb/api/v1/urls.py) | Action |
+| --- | --- | --- |
+| POST | `/api/v1/auth/signup/` | Request a confirmation code |
+| POST | `/api/v1/auth/token/` | Obtain a token |
+| GET | `/api/v1/users/me/` | Read your profile |
+| POST | `/api/v1/categories/` | Add a category |
+| DELETE | `/api/v1/genres/{slug}/` | Delete a genre |
+| PATCH | `/api/v1/titles/{title_id}/` | Update title details |
+| GET | `/api/v1/titles/{title_id}/reviews/` | List reviews |
+| POST | `/api/v1/titles/{title_id}/reviews/{review_id}/comments/` | Comment on a review |
 
-*Задачи проекта*: Модели, view и эндпойнты для произведений, категорий и жанров. Реализация импорта данных из csv файлов.
+## Team and related repositories
 
+- [Evgeny Grivtsov](https://github.com/EugeniGrivtsov) developed registration, authentication, permissions, token handling and email confirmation.
+- [Vladislav Pak](https://github.com/PakVla) implemented the models, views and endpoints for titles, categories and genres, plus CSV imports.
+- [Tikhon Kharitonov](https://github.com/TiEnddd) implemented the models, views and endpoints for reviews and comments, plus title rating calculations.
 
-----
-**Харитонов Тихон** - [https://github.com/TiEnddd](https://github.com/TiEnddd)
-
-*Задачи проекта*: Модели, view и эндпойнты для отзывов, комментариев. Получение рейтинга произведений.
-# infra_sp2
+Related versions of the same course project include the [original API](https://github.com/EugeniGrivtsov/api_yamdb), [Docker Compose setup](https://github.com/EugeniGrivtsov/api_yamdb_docker) and [GitHub Actions deployment to Ubuntu](https://github.com/EugeniGrivtsov/api_yamdb_CI).
